@@ -46,6 +46,9 @@
   // it falls back to 5 for "words" and 40 for "chars".
   "deep_link_anchor_unit": "words",
   "deep_link_anchor_length": 5,
+  // "chars" only: back the cut off to a word boundary, but never below this many chars
+  // (a hard cut at the length is used instead). Unset means a plain character cut.
+  // "deep_link_anchor_min_length": 7,
 
   // optional shell command run by Copy Deep Link / Copy Transformed Path; {path} is replaced with
   // the current file's path (shell-quoted), and the command's stdout becomes the new path.

@@ -63,6 +63,7 @@ Settings = TypedDict(
 		"deep_link_line_number_only": bool,
 		"deep_link_anchor_unit": str,
 		"deep_link_anchor_length": int,
+		"deep_link_anchor_min_length": int,
 		"copy_path_transform": str,
 		"paste_relative_path_markdown_backticks": bool,
 		"plain_text_path_wrap_char": str,
@@ -89,6 +90,7 @@ settings_keys = [
 	"deep_link_line_number_only",
 	"deep_link_anchor_unit",
 	"deep_link_anchor_length",
+	"deep_link_anchor_min_length",
 	"copy_path_transform",
 	"paste_relative_path_markdown_backticks",
 	"plain_text_path_wrap_char",
@@ -1641,11 +1643,13 @@ DEEP_LINK_ANCHOR_UNITS: frozenset[str] = frozenset({"words", "chars"})
 DEEP_LINK_ANCHOR_DEFAULTS = {"words": 5, "chars": 40}
 
 
-def read_anchor_config(config) -> tuple[str, int]:
-	"""Resolve ``deep_link_anchor_unit`` / ``deep_link_anchor_length`` from settings.
+def read_anchor_config(config) -> tuple[str, int, int | None]:
+	"""Resolve ``deep_link_anchor_unit`` / ``_length`` / ``_min_length`` from settings.
 
 	Accepts a Settings object or a plain dict. An unknown unit falls back to "words";
-	a missing/non-positive/non-integer length falls back to that unit's default.
+	a missing/non-positive/non-integer length falls back to that unit's default. The
+	min only applies to "chars" and is None (plain cut) unless it's a positive int
+	below the length.
 	"""
 	unit = config.get("deep_link_anchor_unit", "words")
 	if unit not in DEEP_LINK_ANCHOR_UNITS:
@@ -1653,14 +1657,19 @@ def read_anchor_config(config) -> tuple[str, int]:
 	length = config.get("deep_link_anchor_length", None)
 	if not isinstance(length, int) or isinstance(length, bool) or length < 1:
 		length = DEEP_LINK_ANCHOR_DEFAULTS[unit]
-	return (unit, length)
+	min_length = config.get("deep_link_anchor_min_length", None)
+	if unit != "chars" or not isinstance(min_length, int) or isinstance(min_length, bool) or not 1 <= min_length < length:
+		min_length = None
+	return (unit, length, min_length)
 
 
-def build_anchor_regex(line_text: str, unit: str = "words", length: int = 5) -> str:
+def build_anchor_regex(line_text: str, unit: str = "words", length: int = 5, min_length: int | None = None) -> str:
 	"""Escaped regex body anchoring a deep link to the start of ``line_text``.
 
 	``unit`` is "words" (the first ``length`` whitespace-separated words) or "chars"
-	(the first ``length`` characters, which may cut mid-word). Either way the result
+	(the first ``length`` characters, which may cut mid-word). With ``min_length``,
+	"chars" backs off to the last word boundary within ``length``, unless that would
+	leave fewer than ``min_length`` chars, in which case it hard-cuts. Either way the result
 	is right-trimmed so it never ends in a gap. Single spaces stay literal to keep
 	the link readable; any other whitespace run becomes ``\\s+``, else the regex
 	wouldn't match the very line it was copied from.
@@ -1669,6 +1678,9 @@ def build_anchor_regex(line_text: str, unit: str = "words", length: int = 5) -> 
 	"""
 	if unit == "chars":
 		text = line_text[:length].rstrip()
+		if min_length and len(line_text) > length and not line_text[length - 1].isspace() and not line_text[length].isspace():  # cut lands mid-word
+			snapped = re.sub(r"\S*$", "", text).rstrip()
+			if len(snapped) >= min_length: text = snapped
 	else:
 		parts = re.split(r"(\s+)", line_text)  # words at even indexes, gaps at odd
 		text = "".join(parts[: max(1, length * 2 - 1)]).rstrip()
@@ -1714,7 +1726,8 @@ class CopyDeepLinkCommand(sublime_plugin.TextCommand):
 	The line-number hint is included with regex/search forms so navigation
 	can prefer the match nearest that line when the pattern is ambiguous.
 	How much of the line the anchor covers is set by ``deep_link_anchor_unit``
-	("words" or "chars") and ``deep_link_anchor_length``.
+	("words" or "chars"), ``deep_link_anchor_length``, and (chars only)
+	``deep_link_anchor_min_length``.
 	Setting ``deep_link_line_number_only`` collapses all three to line numbers.
 	Setting ``copy_path_transform`` pipes file_path through a shell command first.
 	Setting ``copy_path_wrap_char`` encloses the copied link (backtick by default),
@@ -1755,8 +1768,8 @@ class CopyDeepLinkCommand(sublime_plugin.TextCommand):
 				link = "%s:%d" % (file_path, line_num)
 			else:
 				has_leading = line_raw != line_raw.lstrip()
-				unit, length = read_anchor_config(config)
-				escaped = build_anchor_regex(line_text, unit, length)
+				unit, length, min_length = read_anchor_config(config)
+				escaped = build_anchor_regex(line_text, unit, length, min_length)
 				prefix = r"^\s*" if has_leading else "^"
 				link = "%s:%d:/%s%s/" % (file_path, line_num, prefix, escaped)
 

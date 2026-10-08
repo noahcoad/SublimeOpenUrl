@@ -218,6 +218,15 @@ How much of the line the anchor covers is yours to set. `deep_link_anchor_unit` 
 "deep_link_anchor_length": 20,
 ```
 
+A raw character cut often ends mid-word (`# 2026-10-06 Tues On`). Add `deep_link_anchor_min_length` and `chars` mode backs off to the last word boundary that fits within the length — unless that leaves fewer than the min, in which case it cuts at the length as before (a long URL, say). It's ignored in `words` mode, and a min that isn't a positive integer below the length turns snapping off.
+
+```json
+// up to 13 characters, ending on a whole word, but never fewer than 7
+"deep_link_anchor_unit": "chars",
+"deep_link_anchor_length": 13,
+"deep_link_anchor_min_length": 7,
+```
+
 Shorter anchors are terser but match more loosely (the line-number hint breaks the tie); longer ones are near-unique but noisier to read and more fragile if you later reword the line.
 
 Set `deep_link_line_number_only: true` in your settings to drop the regex/search part and emit (and parse) line-number-only deep links — useful if you find loose regex anchors more annoying than helpful.
@@ -427,6 +436,7 @@ Open with **Preferences → Package Settings → Open URL → Settings**.
 | `deep_link_line_number_only` | `false` | When true, deep links are line numbers only (no `:"text"` or `:/regex/`). |
 | `deep_link_anchor_unit` | `"words"` | Unit for the **Copy Deep Link** regex anchor: `"words"` or `"chars"`. |
 | `deep_link_anchor_length` | `5` | How many words/chars of the line go in the anchor. Falls back to 5 (`words`) / 40 (`chars`) if invalid. |
+| `deep_link_anchor_min_length` | unset | `chars` only: snap the cut back to a word boundary, but not below this many chars. Unset or invalid means a plain cut. |
 | `copy_path_transform` | `""` | Shell command for transforming file paths in Copy Deep Link / Copy Transformed Path. |
 | `paste_relative_path_markdown_backticks` | `true` | Wrap pasted paths in backticks in Markdown views. |
 | `plain_text_path_wrap_char` | `` "`" `` | Char enclosing a pasted path in non-Markdown views when it has a space (or other re-selection breaker) or a deep-link suffix. `""` = old behavior (quote only on breaking chars). |

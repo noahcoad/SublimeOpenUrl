@@ -2419,32 +2419,44 @@ if "sublime" not in sys.modules:
 
 		def test_defaults_when_unset(self):
 			"""Nothing configured means 5 words."""
-			self.assertEqual(open_url.read_anchor_config(_MockSettings({})), ("words", 5))
+			self.assertEqual(open_url.read_anchor_config(_MockSettings({})), ("words", 5, None))
 
 		def test_explicit_values_pass_through(self):
 			"""Valid unit + length are used as given."""
 			cfg = _MockSettings({"deep_link_anchor_unit": "chars", "deep_link_anchor_length": 20})
-			self.assertEqual(open_url.read_anchor_config(cfg), ("chars", 20))
+			self.assertEqual(open_url.read_anchor_config(cfg), ("chars", 20, None))
 
 		def test_unknown_unit_falls_back_to_words(self):
 			"""A typo'd unit shouldn't silently disable anchors."""
 			cfg = _MockSettings({"deep_link_anchor_unit": "letters", "deep_link_anchor_length": 3})
-			self.assertEqual(open_url.read_anchor_config(cfg), ("words", 3))
+			self.assertEqual(open_url.read_anchor_config(cfg), ("words", 3, None))
 
 		def test_per_unit_default_length(self):
 			"""chars with no length gets 40, not the 5 that suits words."""
-			self.assertEqual(open_url.read_anchor_config(_MockSettings({"deep_link_anchor_unit": "chars"})), ("chars", 40))
+			self.assertEqual(open_url.read_anchor_config(_MockSettings({"deep_link_anchor_unit": "chars"})), ("chars", 40, None))
 
 		def test_invalid_length_falls_back(self):
 			"""Zero, negative, bool, float, and string lengths all fall back to the unit default."""
 			for bad in (0, -1, True, 2.5, "20", None):
 				with self.subTest(bad=bad):
 					cfg = _MockSettings({"deep_link_anchor_unit": "chars", "deep_link_anchor_length": bad})
-					self.assertEqual(open_url.read_anchor_config(cfg), ("chars", 40))
+					self.assertEqual(open_url.read_anchor_config(cfg), ("chars", 40, None))
+
+		def test_min_length_passes_through_for_chars(self):
+			"""A valid min below the length is returned for chars."""
+			cfg = {"deep_link_anchor_unit": "chars", "deep_link_anchor_length": 13, "deep_link_anchor_min_length": 7}
+			self.assertEqual(open_url.read_anchor_config(cfg), ("chars", 13, 7))
+
+		def test_invalid_min_length_disables_snapping(self):
+			"""Junk, zero, >= length, or words mode all mean no min."""
+			for unit, bad in (("chars", 0), ("chars", -1), ("chars", True), ("chars", "7"), ("chars", 13), ("chars", 20), ("words", 2)):
+				with self.subTest(unit=unit, bad=bad):
+					cfg = {"deep_link_anchor_unit": unit, "deep_link_anchor_length": 13, "deep_link_anchor_min_length": bad}
+					self.assertIsNone(open_url.read_anchor_config(cfg)[2])
 
 		def test_accepts_plain_dict(self):
 			"""Works against a merged project-settings dict, not just a Settings object."""
-			self.assertEqual(open_url.read_anchor_config({"deep_link_anchor_length": 2}), ("words", 2))
+			self.assertEqual(open_url.read_anchor_config({"deep_link_anchor_length": 2}), ("words", 2, None))
 
 	class TestBuildAnchorRegex(unittest.TestCase):
 		"""build_anchor_regex(): truncation by unit, escaping, and gap handling."""
@@ -2460,6 +2472,27 @@ if "sublime" not in sys.modules:
 		def test_chars_cuts_mid_word(self):
 			"""Char mode is a blunt character count."""
 			self.assertEqual(open_url.build_anchor_regex("alpha beta gamma", "chars", 8), "alpha be")
+
+		def test_chars_min_snaps_to_word_boundary(self):
+			"""With a min, a mid-word cut backs off to the previous word end."""
+			line = "# 2026-10-06 Tues Onboarding"
+			self.assertEqual(open_url.build_anchor_regex(line, "chars", 20, 10), "# 2026-10-06 Tues")
+			self.assertEqual(open_url.build_anchor_regex(line, "chars", 13, 7), "# 2026-10-06")
+
+		def test_chars_min_falls_back_to_hard_cut(self):
+			"""Snapping that would leave fewer than min chars hard-cuts instead."""
+			self.assertEqual(open_url.build_anchor_regex("ab extraordinarily", "chars", 13, 7), "ab extraordin")
+			self.assertEqual(open_url.build_anchor_regex("https://example.com/long", "chars", 13, 7), r"https:\/\/examp")
+
+		def test_chars_min_keeps_cut_already_on_boundary(self):
+			"""A cut that lands on or just after a gap keeps its last word."""
+			self.assertEqual(open_url.build_anchor_regex("alpha beta gamma", "chars", 10, 3), "alpha beta")
+			self.assertEqual(open_url.build_anchor_regex("alpha beta gamma", "chars", 11, 3), "alpha beta")
+			self.assertEqual(open_url.build_anchor_regex("alpha beta", "chars", 13, 7), "alpha beta")
+
+		def test_chars_min_tab_gap(self):
+			"""Snapping across a tab still emits \\s+ for the gap."""
+			self.assertEqual(open_url.build_anchor_regex("alpha\tbeta gamma", "chars", 13, 3), r"alpha\s+beta")
 
 		def test_regex_metachars_escaped(self):
 			"""Metacharacters in the line body are escaped, including the / delimiter."""
@@ -2485,6 +2518,9 @@ if "sublime" not in sys.modules:
 					for length in (1, 3, 5, 50):
 						with self.subTest(text=text, unit=unit, length=length):
 							self.assertRegex(text, open_url.build_anchor_regex(text, unit, length))
+					for length, min_length in ((5, 2), (8, 3), (13, 7)):
+						with self.subTest(text=text, length=length, min_length=min_length):
+							self.assertRegex(text, open_url.build_anchor_regex(text, "chars", length, min_length))
 
 	class TestCopyDeepLinkBuildsLink(unittest.TestCase):
 		"""Smoke test the link-building branches without exercising the subprocess path."""
@@ -2494,7 +2530,7 @@ if "sublime" not in sys.modules:
 
 			``wrap`` defaults to "" so these cases assert the link construction itself;
 			the copy_path_wrap_char enclosure is covered separately below.
-			``anchor`` is an optional (unit, length) pair; omitted means the defaults.
+			``anchor`` is an optional (unit, length[, min_length]) tuple; omitted means the defaults.
 			"""
 			view = MockView(text)
 			view._file_name = "/tmp/foo.md"
@@ -2509,7 +2545,8 @@ if "sublime" not in sys.modules:
 			_mock_sublime.set_clipboard = lambda x: captured.setdefault("clip", x)
 			cfg = {"copy_path_transform": "", "deep_link_line_number_only": line_only, "copy_path_wrap_char": wrap}
 			if anchor is not None:
-				cfg["deep_link_anchor_unit"], cfg["deep_link_anchor_length"] = anchor
+				cfg["deep_link_anchor_unit"], cfg["deep_link_anchor_length"] = anchor[:2]
+				if len(anchor) > 2: cfg["deep_link_anchor_min_length"] = anchor[2]
 			_mock_sublime.load_settings = lambda name: _MockSettings(cfg)
 			try:
 				cmd = open_url.CopyDeepLinkCommand(view)
@@ -2574,6 +2611,11 @@ if "sublime" not in sys.modules:
 			"""A cut landing inside a gap must not leave a dangling space/\\s+ in the regex."""
 			self.assertEqual(self._run("ab cd\nnext", cursor=0, anchor=("chars", 3)), "/tmp/foo.md:1:/^ab/")
 			self.assertEqual(self._run("ab\t\tcd\nnext", cursor=0, anchor=("chars", 4)), "/tmp/foo.md:1:/^ab/")
+
+		def test_anchor_chars_min_snaps_to_word(self):
+			"""deep_link_anchor_min_length makes chars stop at a word boundary end to end."""
+			link = self._run("# 2026-10-06 Tues Onboarding\nnext", cursor=0, anchor=("chars", 13, 7))
+			self.assertEqual(link, "/tmp/foo.md:1:/^# 2026-10-06/")
 
 		def test_anchor_unit_words_honors_length(self):
 			"""deep_link_anchor_length changes how many words the anchor covers."""
