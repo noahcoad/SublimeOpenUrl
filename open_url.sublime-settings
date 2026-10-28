@@ -58,6 +58,12 @@
   // when pasting a relative path into a markdown file, wrap the result in backticks
   "paste_relative_path_markdown_backticks": true,
 
+  // when Paste Relative Path pastes a deep link that points back into the file being
+  // edited, drop the path and write "." instead: notes.txt:42:/^foo/ -> .:42:/^foo/
+  // Open URL reads "." followed by a deep-link suffix as "this file". a bare "." with
+  // no suffix is still the folder.
+  "paste_same_file_dot_link": true,
+
   // character used to enclose a pasted path in NON-markdown views (.txt, plain text, code)
   // when it needs enclosing -- it contains a space or other char that would stop token
   // re-selection, or it carries a deep-link suffix (file.txt:42, :"text", :/regex/).

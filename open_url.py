@@ -66,6 +66,7 @@ Settings = TypedDict(
 		"deep_link_anchor_min_length": int,
 		"copy_path_transform": str,
 		"paste_relative_path_markdown_backticks": bool,
+		"paste_same_file_dot_link": bool,
 		"plain_text_path_wrap_char": str,
 		"copy_path_wrap_char": str,
 		"autoactions": list,
@@ -93,6 +94,7 @@ settings_keys = [
 	"deep_link_anchor_min_length",
 	"copy_path_transform",
 	"paste_relative_path_markdown_backticks",
+	"paste_same_file_dot_link",
 	"plain_text_path_wrap_char",
 	"copy_path_wrap_char",
 	"autoactions",
@@ -310,6 +312,11 @@ def strip_file_scheme(text: str) -> str:
 	except Exception:
 		pass
 	return rest
+
+
+# Path part of a deep link meaning "the file in this view": ``.:42``, ``.:/^foo/``.
+# Only with a suffix; a bare ``.`` is still the folder.
+SAME_FILE_PATH = "."
 
 
 def split_path_and_loc_suffix(text: str, line_number_only: bool = False) -> tuple[str, str]:
@@ -822,6 +829,9 @@ class OpenUrlCommand(sublime_plugin.TextCommand):
 			# then try splitting off a deep-link location and resolving the path part
 			path_part, location = parse_file_location(u, line_number_only=line_only)
 			if location is not None:
+				if path_part == SAME_FILE_PATH and self.view.file_name():
+					self.file_action(self.view.file_name(), show_menu, self.view.file_name(), location=location)
+					return
 				resolved = self.abs_path(path_part)
 				if os.path.isfile(resolved):
 					self.file_action(resolved, show_menu, path_part, location=location)
@@ -910,7 +920,23 @@ class OpenUrlCommand(sublime_plugin.TextCommand):
 				return bare
 			return wrapped
 
-		return self._scoped_bare_region(start, end, line_text, line_begin)
+		return self._assignment_side_region(self._scoped_bare_region(start, end, line_text, line_begin), start)
+
+	def _assignment_side_region(self, region: "sublime.Region", pos: int) -> "sublime.Region":
+		"""The ``=``-separated side of ``region`` holding ``pos``, when only that side resolves.
+
+		``=`` isn't a token terminator (it's all over URL query strings), so
+		``alias netlog=~/code/script/netlog`` or ``--config=~/a.toml`` select whole and
+		resolve to nothing. Narrow to the side under the cursor if it's a real path.
+		"""
+		text = self.view.substr(region)
+		if "=" not in text or self._resolves_strictly(text.strip()): return region
+		col = pos - region.begin()
+		lo = text.rfind("=", 0, col) + 1
+		hi = text.find("=", col)
+		if hi == -1: hi = len(text)
+		if not self._resolves_strictly(text[lo:hi].strip()): return region
+		return sublime.Region(region.begin() + lo, region.begin() + hi)
 
 	def _scoped_bare_region(self, start: int, end: int, line_text: str, line_begin: int) -> "sublime.Region":
 		"""Bare token that also stops at the ``scope_stop`` selector, e.g. a comment marker glued to a path.
@@ -1965,7 +1991,11 @@ class PasteRelativePathCommand(sublime_plugin.TextCommand):
 		except ValueError:
 			rel_path = abs_path
 
-		result = select_shortest_path_form(rel_path, tilde_path) + loc_suffix
+		# a deep link back into this same file needs no path: ``.:42:/^foo/``
+		if loc_suffix and config.get("paste_same_file_dot_link", True) and abs_path == os.path.realpath(current_file):
+			result = SAME_FILE_PATH + loc_suffix
+		else:
+			result = select_shortest_path_form(rel_path, tilde_path) + loc_suffix
 
 		is_markdown = False
 		if config.get("paste_relative_path_markdown_backticks", True):

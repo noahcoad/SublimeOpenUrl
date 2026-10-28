@@ -2976,5 +2976,145 @@ if "sublime" not in sys.modules:
 			self.assertEqual(cmd.searched, ["#hashtag"])
 
 
+	class TestSameFileDotLink(unittest.TestCase):
+		"""``.:42:/^foo/`` — a deep link back into the file being edited, path dropped."""
+
+		def setUp(self):
+			"""A real file to act as the current view, plus a sibling."""
+			tmp = tempfile.TemporaryDirectory()
+			self.addCleanup(tmp.cleanup)
+			self.file_path = os.path.join(tmp.name, "cust_notes.txt")
+			self.other_path = os.path.join(tmp.name, "other.txt")
+			for p in (self.file_path, self.other_path):
+				with open(p, "w") as f:
+					f.write("one\ntwo\n")
+			self._saved = (_mock_sublime.get_clipboard, _mock_sublime.load_settings)
+			self.addCleanup(self._restore)
+
+		def _restore(self):
+			"""Put the module-level sublime stubs back."""
+			_mock_sublime.get_clipboard, _mock_sublime.load_settings = self._saved
+
+		class _Sel(list):
+			"""Selection list with the ``add`` paste_relative_path calls."""
+
+			def add(self, region):
+				"""Append ``region`` to the selection."""
+				self.append(region)
+
+		def _paste(self, clip, **settings):
+			"""Run paste_relative_path into an empty view of ``self.file_path``; return the buffer."""
+			_mock_sublime.get_clipboard = lambda size_limit=None: clip
+			_mock_sublime.load_settings = lambda name: _MockSettings(dict(_DEFAULT_SETTINGS, **settings))
+			view = MockView("")
+			view._file_name = self.file_path
+			view._selections = self._Sel(view._selections)
+
+			def replace(edit, region, text):
+				view.text = view.text[: region.begin()] + text + view.text[region.end() :]
+
+			view.replace = replace
+			open_url.PasteRelativePathCommand(view).run(None)
+			return view.text
+
+		def _dispatch(self, text, cursor):
+			"""Run open_url over ``text`` in a view of ``self.file_path``; capture the action."""
+			view = MockView(text)
+			view._file_name = self.file_path
+			view._window = MockWindow(project_data=None)
+			cmd = OpenUrlCommand(view)
+			cmd.config = dict(_DEFAULT_SETTINGS)
+			got = {}
+			cmd.file_action = lambda p, m, u, location=None: got.update(kind="file", path=p, loc=location)
+			cmd.folder_action = lambda p, m, u: got.update(kind="folder", path=p)
+			cmd.other_action = lambda *a, **k: got.update(kind="other")
+			cmd.open_tab = lambda u: got.update(kind="web", path=u)
+			cmd.modify_or_search_action = lambda u: got.update(kind="search", path=u)
+			view.set_cursor(cursor)
+			cmd.run(None)
+			return got
+
+		def test_paste_same_file_regex_link(self):
+			"""A copied deep link into this file pastes as ``.`` plus the suffix."""
+			out = self._paste("`%s:503:/^\\s*2026-10-27/`" % self.file_path)
+			self.assertEqual(out, "`.:503:/^\\s*2026-10-27/`")
+
+		def test_paste_same_file_line_only(self):
+			"""Line-number links shorten too."""
+			self.assertEqual(self._paste(self.file_path + ":42"), "`.:42`")
+
+		def test_paste_same_file_bare_path_keeps_name(self):
+			"""No suffix: ``.`` would mean the folder, so the filename stays."""
+			self.assertEqual(self._paste(self.file_path), "cust_notes.txt")
+
+		def test_paste_other_file_keeps_path(self):
+			"""A link into a sibling file is unchanged."""
+			self.assertEqual(self._paste(self.other_path + ":42"), "`other.txt:42`")
+
+		def test_paste_setting_off(self):
+			"""paste_same_file_dot_link: false restores the full relative path."""
+			self.assertEqual(self._paste(self.file_path + ":42", paste_same_file_dot_link=False), "`cust_notes.txt:42`")
+
+		def test_open_dot_regex_link(self):
+			"""``.:N:/re/`` opens the current file at that location, even with spaces in the body."""
+			got = self._dispatch("see `.:2:/^two now/` here", 8)
+			self.assertEqual(got.get("kind"), "file")
+			self.assertEqual(got.get("path"), self.file_path)
+			self.assertEqual(got.get("loc"), {"type": "regex", "value": "^two now", "line": 2})
+
+		def test_open_dot_line_link(self):
+			"""``.:N`` opens the current file at line N."""
+			got = self._dispatch("see .:2 here", 5)
+			self.assertEqual((got.get("kind"), got.get("path"), got.get("loc")), ("file", self.file_path, {"type": "line", "value": 2}))
+
+		def test_open_dot_search_link(self):
+			"""``.:"text"`` searches the current file."""
+			got = self._dispatch('see .:"two" here', 6)
+			self.assertEqual((got.get("kind"), got.get("path"), got.get("loc")), ("file", self.file_path, {"type": "search", "value": "two", "line": None}))
+
+		def test_bare_dot_is_still_the_folder(self):
+			"""A ``.`` with no suffix keeps meaning the current folder."""
+			got = self._dispatch("see . here", 4)
+			self.assertEqual(got.get("kind"), "folder")
+
+	class TestAssignmentSide(unittest.TestCase):
+		"""``KEY=path`` — the side of ``=`` under the cursor, when only it resolves."""
+
+		def setUp(self):
+			"""A real file to sit on the right of the ``=``."""
+			tmp = tempfile.TemporaryDirectory()
+			self.addCleanup(tmp.cleanup)
+			self.path = os.path.join(tmp.name, "netlog")
+			with open(self.path, "w") as f:
+				f.write("#!/bin/sh\n")
+
+		def test_alias_value_from_every_column(self):
+			"""Any column in the value selects just the path."""
+			text = "alias netlog=" + self.path
+			for col in range(text.index("=") + 1, len(text) + 1):
+				with self.subTest(col=col):
+					self.assertEqual(_expand(text, col), self.path)
+
+		def test_reported_alias_line(self):
+			"""The reported case: col 17 of ``alias netlog=~/...`` selects the ``~/`` path."""
+			saved = os.environ.get("HOME")
+			self.addCleanup(lambda: os.environ.__setitem__("HOME", saved) if saved is not None else os.environ.pop("HOME", None))
+			os.environ["HOME"] = os.path.dirname(self.path)
+			text = "alias netlog=~/netlog"
+			self.assertEqual(_expand(text, 17), "~/netlog")
+
+		def test_long_option(self):
+			"""``--config=path`` narrows to the path."""
+			self.assertEqual(_expand("run --config=%s now" % self.path, 20), self.path)
+
+		def test_key_side_stays_whole(self):
+			"""Cursor on the unresolvable key keeps the whole token."""
+			text = "alias netlog=" + self.path
+			self.assertEqual(_expand(text, 8), "netlog=" + self.path)
+
+		def test_query_string_untouched(self):
+			"""A bare-domain URL with a query keeps its ``=``."""
+			self.assertEqual(_expand("coad.net/x?a=b", 13), "coad.net/x?a=b")
+
 if __name__ == "__main__":
 	unittest.main(verbosity=2)

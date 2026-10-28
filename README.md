@@ -150,6 +150,8 @@ After expanding the selection (using `delimiters`), Open URL tries the following
 
 In source code, a comment marker glued to a path is left out — `#~/notes.txt` opens `~/notes.txt`, `//src/app.js` opens `src/app.js` — because the marker's syntax scope matches `scope_stop`. If the full token is a path that exists (`//etc/hosts`), it wins.
 
+A `KEY=path` token narrows to the side of the `=` under the cursor when only that side is a real path, so `alias netlog=~/code/script/netlog` and `--config=~/app.toml` open the path. A token that resolves whole, or a URL query string (`coad.net/x?a=b`), is left alone.
+
 Paths can be **absolute**, **relative to the current file**, or **relative to the project root**. Env vars and `~` are expanded. The selection can be tweaked further with [URL/Path Transforms](#url--path-transforms).
 
 Every one of those menus names its target on the panel's input line, so you can see **which** candidate the transforms actually resolved to before you pick an action — `📄` for a file (with any deep-link suffix, e.g. `📄 ~/txt/notes.md:42`), `📁` for a folder, `◆` for an `other_custom_commands` match, `🔍` for the fallback panel. Home is shown as `~`. The hint sits in the filter field, so it clears as soon as you type to narrow the list.
@@ -198,6 +200,8 @@ Open URL recognizes "deep link" suffixes attached to a path with a colon, so you
 | `:LINE:"text"` | `notes.md:11:"hello"` | Like `:"text"`, but among multiple matches prefer the one nearest line 11. If nothing matches, fall back to line 11. |
 | `:LINE:/regex/` | `notes.md:11:/^\s*http/` | Same idea with regex. Robust to file edits — the line anchors the location even when the regex is loose or the line moved. |
 
+A path of `.` means **the file you're in**: `.:42`, `.:"hello"`, `.:11:/^\s*http/` all navigate within the current view. A bare `.` with no suffix is still the folder. **Paste Relative Path** writes this short form for you — see [Pasting deep links](#pasting-deep-links).
+
 The combined `:LINE:/regex/` form is what **Copy Deep Link** generates by default. The line number anchors the navigation; the regex (or quoted text) is a hint that improves precision when lines have shifted.
 
 In generated regexes, words are joined by a literal space for readability. Leading indentation becomes `^\s*` (so re-indenting the line doesn't break the anchor), and a gap that isn't a single plain space — a tab, or a run of spaces — becomes `\s+`.
@@ -234,6 +238,8 @@ Set `deep_link_line_number_only: true` in your settings to drop the regex/search
 ### Pasting deep links
 
 **Open URL: Paste Relative Path** preserves the suffix when pasting a clipboard path. So if your clipboard contains `/abs/path/notes.md:11:/^foo/`, pasting from a file in the same project yields `../notes.md:11:/^foo/` (with the suffix intact).
+
+Paste it back into `notes.md` itself and the path drops out: `.:11:/^foo/`. Turn that off with `paste_same_file_dot_link: false`.
 
 ## Multiple cursors and multi-line selections
 
@@ -409,6 +415,7 @@ Behavior:
 - Web URLs (containing `://`) are pasted as-is.
 - `file://...` URIs are stripped first.
 - Deep-link suffixes (`:42`, `:/regex/`, etc.) are preserved.
+- A deep link into the file you're pasting into becomes `.` plus the suffix (`.:42:/^foo/`), controlled by `paste_same_file_dot_link`. A bare path to the same file keeps its name.
 - One enclosing pair of quotes or brackets around the clipboard text is stripped first, so a link copied with `copy_path_wrap_char` doesn't get double-wrapped.
 - In Markdown views, the result is wrapped in backticks (controlled by `paste_relative_path_markdown_backticks`).
 - In non-Markdown views (`.txt`, plain text, code), the result is wrapped in `` ` `` — the `plain_text_path_wrap_char` setting — when it contains chars that would break re-selection (spaces, apostrophes, brackets, angle brackets, commas) or carries a deep-link suffix, so the pasted link re-selects as one token. If that char already appears in the path, the next available quote (`"`, `'`, `` ` ``) is used. Set the setting to `""` to only wrap on re-selection-breaking chars, with `"` preferred.
@@ -439,6 +446,7 @@ Open with **Preferences → Package Settings → Open URL → Settings**.
 | `deep_link_anchor_min_length` | unset | `chars` only: snap the cut back to a word boundary, but not below this many chars. Unset or invalid means a plain cut. |
 | `copy_path_transform` | `""` | Shell command for transforming file paths in Copy Deep Link / Copy Transformed Path. |
 | `paste_relative_path_markdown_backticks` | `true` | Wrap pasted paths in backticks in Markdown views. |
+| `paste_same_file_dot_link` | `true` | **Paste Relative Path** writes a deep link into the current file as `.:42:/^foo/` instead of `notes.txt:42:/^foo/`. |
 | `plain_text_path_wrap_char` | `` "`" `` | Char enclosing a pasted path in non-Markdown views when it has a space (or other re-selection breaker) or a deep-link suffix. `""` = old behavior (quote only on breaking chars). |
 | `copy_path_wrap_char` | `` "`" `` | Char enclosing a path or deep link copied by **Copy Deep Link** / **Copy Transformed Path**. Deep links always; plain paths only on re-selection-breaking chars. `""` = copy bare. |
 
