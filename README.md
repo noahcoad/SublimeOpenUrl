@@ -7,7 +7,7 @@ Open files, folders, web URLs, and search queries from anywhere in Sublime Text 
 - **Copy Deep Link** — copy a `path:line:/regex/` link pointing at the cursor.
 - **Copy Transformed Path** — copy the current file path through a user-supplied shell transform (clipboard normalizers, anonymizers, etc.).
 - **Paste Relative Path** — paste a clipboard path as the shortest of relative / `~/...` / absolute, with markdown backtick wrapping.
-- **System Open this File** — hand the file you're editing to the OS default opener, no cursor target needed.
+- **System Open this File** — hand the path under the cursor, or else the file you're editing, to the OS default opener.
 
 ## Install
 
@@ -398,9 +398,9 @@ The **Copy Transformed Path** palette entry is hidden when `copy_path_transform`
 
 ## System Open this File
 
-**Open URL: System Open this File** hands the file in the active view to the OS default opener — `open` on macOS, `xdg-open` on Linux, `cmd /c start` on Windows. It's the `system_open` menu action, but targeting the file you're editing rather than a path under the cursor, so there's nothing to select first. Handy for previewing a markdown file, HTML page, image, or CSV in its registered app.
+**Open URL: System Open this File** hands a path to the OS default opener — `open` on macOS, `xdg-open` on Linux, `cmd /c start` on Windows. It's the `system_open` menu action without the menu. With the cursor on a path that exists on disk (resolved the same way Open URL does: aliases, search paths, `path:LINE` deep links), that path is opened; anywhere else, the file you're editing is. Handy for previewing a markdown file, HTML page, image, or CSV in its registered app.
 
-The command is disabled for unsaved buffers, since there's no path to hand off.
+In an unsaved buffer with no path under the cursor, it does nothing.
 
 ## Paste Relative Path
 

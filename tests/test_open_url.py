@@ -3116,5 +3116,50 @@ if "sublime" not in sys.modules:
 			"""A bare-domain URL with a query keeps its ``=``."""
 			self.assertEqual(_expand("coad.net/x?a=b", 13), "coad.net/x?a=b")
 
+	class TestSystemOpenThisFile(unittest.TestCase):
+		"""system_open_this_file: path under the cursor wins, else the view's own file."""
+
+		def setUp(self):
+			"""Create a real target file and stub out the OS opener."""
+			import tempfile
+			self.dir = tempfile.mkdtemp()
+			self.target = os.path.join(self.dir, "incongruence_2026-10-25.md")
+			open(self.target, "w").close()
+			self.opened = []
+			self._saved = open_url.system_open
+			open_url.system_open = self.opened.append
+
+		def tearDown(self):
+			"""Restore the real opener."""
+			open_url.system_open = self._saved
+
+		def _run(self, text, pos, file_name="/tmp/gtd.txt"):
+			"""Run the command over ``text`` with the cursor at ``pos``; return what was opened."""
+			view = MockView(text, pos)
+			view._file_name = file_name
+			view._window = MockWindow(project_data=None)
+			open_url.SystemOpenThisFileCommand(view).run()
+			return self.opened
+
+		def test_indented_path_under_cursor(self):
+			"""Cursor inside a tab-indented path opens that path, not the current file."""
+			self.assertEqual(self._run("\t\t%s\n" % self.target, 12), [self.target])
+
+		def test_deep_link_opens_path_part(self):
+			"""A ``path:LINE`` token opens the file part."""
+			self.assertEqual(self._run("see %s:3 here" % self.target, 6), [self.target])
+
+		def test_prose_falls_back_to_current_file(self):
+			"""No path under the cursor opens the view's own file."""
+			self.assertEqual(self._run("just some words", 6), ["/tmp/gtd.txt"])
+
+		def test_missing_path_falls_back_to_current_file(self):
+			"""A path-shaped token that doesn't exist falls back too."""
+			self.assertEqual(self._run("/nope/not/here.md", 4), ["/tmp/gtd.txt"])
+
+		def test_unsaved_view_no_path_opens_nothing(self):
+			"""Unsaved view with nothing under the cursor opens nothing."""
+			self.assertEqual(self._run("words", 2, file_name=None), [])
+
 if __name__ == "__main__":
 	unittest.main(verbosity=2)

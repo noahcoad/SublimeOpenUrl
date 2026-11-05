@@ -6,7 +6,7 @@ Public commands (registered with Sublime Text):
 	copy_deep_link         — copy a ``path:LINE:/regex/`` link pointing at the cursor
 	copy_transformed_path  — copy the current file path through ``copy_path_transform``
 	paste_relative_path    — paste a clipboard path normalized to the shortest form
-	system_open_this_file  — hand the current file to the OS default opener
+	system_open_this_file  — hand the path under the cursor (else the current file) to the OS opener
 
 Module entry points:
 	OpenUrlCommand.run / handle  — the resolution cascade (file -> folder -> web URL -> custom -> search)
@@ -848,6 +848,33 @@ class OpenUrlCommand(sublime_plugin.TextCommand):
 			return
 
 		self.modify_or_search_action(url)
+
+	def cursor_path(self) -> str | None:
+		"""Existing file or folder named by the token under the first cursor, else None.
+
+		Runs the same token expansion and path cascade as ``handle`` (aliases, search
+		paths, prefixes/suffixes, deep-link suffixes) but only returns on-disk hits.
+		"""
+		self.config = merge_settings(self.view.window(), settings_keys)
+		sel0 = self.view.sel()[0]
+		u = self.view.substr(self.find_selection(sel0)).strip()
+		lead_in = self.view.substr(sublime.Region(self.view.line(sel0.begin()).begin(), sel0.begin()))
+		at_line_start = sel0.empty() and (bool(self.view.classify(sel0.begin()) & sublime.CLASS_LINE_START) or is_list_lead_in(lead_in))
+		if at_line_start and not self._is_resolvable(u): u = self._scan_line_for_url(sel0.begin()) or u
+		if not u: return None
+		url = os.path.expandvars(strip_file_scheme(strip_enclosing_pair(u).replace("\\ ", " ")))
+		url = resolve_aliases(url, self.config["aliases"])
+		urls = generate_urls(url, self.config["search_paths"], self.config["file_prefixes"], self.config["file_suffixes"], self.config["trailing_delimiters"])
+		line_only = self.config.get("deep_link_line_number_only", False)
+		for c in urls:
+			if not c: continue
+			path = self.abs_path(c)
+			if os.path.exists(path): return path
+			path_part, location = parse_file_location(c, line_number_only=line_only)
+			if location is not None and path_part != SAME_FILE_PATH:
+				path = self.abs_path(path_part)
+				if os.path.exists(path): return path
+		return None
 
 	def get_selection(self, region) -> str:
 		"""Returns selection. If selection contains no characters, expands it
@@ -1837,25 +1864,21 @@ class CopyTransformedPathCommand(sublime_plugin.TextCommand):
 
 
 class SystemOpenThisFileCommand(sublime_plugin.TextCommand):
-	"""Hand the current view's own file to the OS default opener.
+	"""Hand the path under the cursor, or else the current view's own file, to the OS default opener.
 
-	Same handoff as the ``system_open`` menu action in Open URL, but the target
-	is the file you're editing rather than a path under the cursor — useful for
-	previewing markdown/HTML/images in their registered app without leaving ST.
+	Same handoff as the ``system_open`` menu action in Open URL, minus the menu. A
+	cursor on an existing file/folder path opens that; anywhere else opens the file
+	you're editing — handy for previewing markdown/HTML/images in their registered app.
 	"""
 
 	def run(self, edit=None) -> None:
-		"""Run ``system_open_this_file``: hand the current file to the OS default opener."""
-		file_path = self.view.file_name()
+		"""Run ``system_open_this_file``: hand the cursor's path (or the current file) to the OS opener."""
+		file_path = OpenUrlCommand(self.view).cursor_path() or self.view.file_name()
 		if not file_path:
-			sublime.status_message("File has no path")
+			sublime.status_message("Nothing to open: no path under the cursor and the file has no path")
 			return
 		system_open(file_path)
 		sublime.status_message("System opened: %s" % file_path)
-
-	def is_enabled(self) -> bool:
-		"""Only meaningful for a view backed by a file on disk."""
-		return bool(self.view and self.view.file_name())
 
 
 
